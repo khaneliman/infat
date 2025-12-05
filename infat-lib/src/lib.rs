@@ -12,6 +12,7 @@ pub mod uti;
 
 #[cfg(target_os = "macos")]
 pub mod macos {
+    pub mod app_cache;
     pub mod ffi;
     pub mod launch_services;
     pub mod launch_services_db;

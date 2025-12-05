@@ -1,7 +1,8 @@
 //! Launch Services database parsing for the init command
 
 use crate::error::{InfatError, Result};
-use crate::macos::workspace::{self, resolve_to_bundle_id};
+use crate::macos::app_cache::AppCache;
+use crate::macos::workspace;
 use plist::Value;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -95,6 +96,9 @@ pub fn read_launch_services_database() -> Result<LaunchServicesDatabase> {
 pub fn generate_config_from_launch_services(robust: bool) -> Result<crate::config::Config> {
     let db = read_launch_services_database()?;
 
+    // Create cache for this operation
+    let mut cache = AppCache::new();
+
     let mut extensions = HashMap::new();
     let mut schemes = HashMap::new();
     let mut types = HashMap::new();
@@ -117,11 +121,11 @@ pub fn generate_config_from_launch_services(robust: bool) -> Result<crate::confi
                 continue;
             }
 
-            // Canonicalize the id (There's sometimes a difference between the id the application provides to launchservices and the one it'll key itself as to be identified as)
-            let canonical_id = match resolve_to_bundle_id(&bundle_id) {
+            // Canonicalize the id using cached lookup
+            let canonical_id = match workspace::resolve_to_bundle_id_cached(&bundle_id, &mut cache)
+            {
                 Ok(id) => id,
                 Err(_) => {
-                    // couldn’t resolve, so skip or warn
                     if robust {
                         warn!("Skipping unresolved bundle id {:?}", bundle_id);
                         skipped_count += 1;
@@ -132,18 +136,19 @@ pub fn generate_config_from_launch_services(robust: bool) -> Result<crate::confi
                 }
             };
 
-            let app_name = match workspace::get_app_name_from_bundle_id(&canonical_id) {
-                Ok(name) => name,
-                Err(e) => {
-                    if robust {
-                        warn!("Skipping {}: {}", canonical_id, e);
-                        skipped_count += 1;
-                        continue;
-                    } else {
-                        return Err(e);
+            let app_name =
+                match workspace::get_app_name_from_bundle_id_cached(&canonical_id, &mut cache) {
+                    Ok(name) => name,
+                    Err(e) => {
+                        if robust {
+                            warn!("Skipping {}: {}", canonical_id, e);
+                            skipped_count += 1;
+                            continue;
+                        } else {
+                            return Err(e);
+                        }
                     }
-                }
-            };
+                };
 
             // Process different handler types
             if let Some(scheme) = handler.url_scheme {
@@ -162,6 +167,13 @@ pub fn generate_config_from_launch_services(robust: bool) -> Result<crate::confi
             }
         }
     }
+
+    // Log cache statistics
+    let stats = cache.stats();
+    info!(
+        "Cache stats: {} apps by name, {} by bundle ID, {} bundle IDs cached, {} names cached",
+        stats.apps_by_name, stats.apps_by_bundle_id, stats.bundle_ids_cached, stats.app_names_cached
+    );
 
     info!(
         "Processed {} handlers, skipped {} (system services/not found)",

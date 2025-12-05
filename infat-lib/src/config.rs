@@ -1,6 +1,7 @@
 use crate::{
     association,
     error::{InfatError, Result},
+    macos::app_cache::AppCache,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -137,6 +138,9 @@ pub async fn apply_config(config: &Config, robust: bool) -> Result<()> {
         summary.total()
     );
 
+    // Create cache for this operation
+    let mut cache = AppCache::new();
+
     let mut errors = Vec::new();
     let mut success_count = 0;
 
@@ -147,7 +151,9 @@ pub async fn apply_config(config: &Config, robust: bool) -> Result<()> {
             config.types.len()
         );
         for (type_name, app_name) in &config.types {
-            match association::set_default_app_for_type(type_name, app_name).await {
+            match association::set_default_app_for_type_cached(type_name, app_name, &mut cache)
+                .await
+            {
                 Ok(_) => {
                     info!("✓ Set type {} → {}", type_name, app_name);
                     success_count += 1;
@@ -172,7 +178,8 @@ pub async fn apply_config(config: &Config, robust: bool) -> Result<()> {
             config.extensions.len()
         );
         for (ext, app_name) in &config.extensions {
-            match association::set_default_app_for_extension(ext, app_name).await {
+            match association::set_default_app_for_extension_cached(ext, app_name, &mut cache).await
+            {
                 Ok(_) => {
                     info!("✓ Set .{} → {}", ext, app_name);
                     success_count += 1;
@@ -197,7 +204,9 @@ pub async fn apply_config(config: &Config, robust: bool) -> Result<()> {
             config.schemes.len()
         );
         for (scheme, app_name) in &config.schemes {
-            match association::set_default_app_for_url_scheme(scheme, app_name).await {
+            match association::set_default_app_for_url_scheme_cached(scheme, app_name, &mut cache)
+                .await
+            {
                 Ok(_) => {
                     info!("✓ Set {} → {}", scheme, app_name);
                     success_count += 1;
@@ -214,6 +223,16 @@ pub async fn apply_config(config: &Config, robust: bool) -> Result<()> {
             }
         }
     }
+
+    // Log cache statistics
+    let stats = cache.stats();
+    debug!(
+        "Cache stats: {} apps by name, {} by bundle ID, {} bundle IDs cached, {} names cached",
+        stats.apps_by_name,
+        stats.apps_by_bundle_id,
+        stats.bundle_ids_cached,
+        stats.app_names_cached
+    );
 
     info!(
         "Configuration applied: {} successful, {} errors",

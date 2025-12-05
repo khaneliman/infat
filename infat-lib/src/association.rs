@@ -2,7 +2,7 @@
 
 use crate::{
     error::{InfatError, Result},
-    macos::{launch_services, workspace},
+    macos::{app_cache::AppCache, launch_services, workspace},
     uti::SuperType,
 };
 use tracing::{debug, info};
@@ -86,6 +86,104 @@ pub async fn set_default_app_for_type(type_name: &str, app_name: &str) -> Result
 
     // Resolve app name to bundle ID
     let bundle_id = workspace::resolve_to_bundle_id(app_name)?;
+    debug!("Resolved app '{}' to bundle ID: {}", app_name, bundle_id);
+
+    // Set the default app for the UTI
+    launch_services::set_default_app_for_uti(&uti, &bundle_id)?;
+
+    Ok(())
+}
+
+/// Set the default application for a file extension with caching
+pub async fn set_default_app_for_extension_cached(
+    extension: &str,
+    app_name: &str,
+    cache: &mut AppCache,
+) -> Result<()> {
+    info!(
+        "Setting default app for extension .{} to {}",
+        extension, app_name
+    );
+
+    // Handle special routing for HTML
+    if extension.to_lowercase() == "html" {
+        debug!("Routing .html to HTTP scheme handler");
+        return set_default_app_for_url_scheme_cached("http", app_name, cache).await;
+    }
+
+    // Get the UTI for the extension
+    let uti = launch_services::get_uti_for_extension(extension)?;
+    debug!("Extension .{} maps to UTI: {}", extension, uti);
+
+    // Resolve app name to bundle ID using cache
+    let bundle_id = workspace::resolve_to_bundle_id_cached(app_name, cache)?;
+    debug!("Resolved app '{}' to bundle ID: {}", app_name, bundle_id);
+
+    // Set the default app for the UTI
+    launch_services::set_default_app_for_uti(&uti, &bundle_id)?;
+
+    Ok(())
+}
+
+/// Set the default application for a URL scheme with caching
+pub async fn set_default_app_for_url_scheme_cached(
+    scheme: &str,
+    app_name: &str,
+    cache: &mut AppCache,
+) -> Result<()> {
+    info!(
+        "Setting default app for URL scheme {} to {}",
+        scheme, app_name
+    );
+
+    // Handle HTTPS routing to HTTP
+    let actual_scheme = if scheme.to_lowercase() == "https" {
+        debug!("Routing HTTPS to HTTP scheme handler");
+        "http"
+    } else {
+        scheme
+    };
+
+    // Resolve app name to bundle ID using cache
+    let bundle_id = workspace::resolve_to_bundle_id_cached(app_name, cache)?;
+    debug!("Resolved app '{}' to bundle ID: {}", app_name, bundle_id);
+
+    // Register the application first
+    if let Some(app_path) = workspace::find_application_cached(app_name, cache)? {
+        launch_services::register_application(&app_path)?;
+    }
+
+    // Set the URL scheme handler
+    launch_services::set_default_app_for_url_scheme(actual_scheme, &bundle_id)?;
+
+    Ok(())
+}
+
+/// Set the default application for a supertype/UTI with caching
+pub async fn set_default_app_for_type_cached(
+    type_name: &str,
+    app_name: &str,
+    cache: &mut AppCache,
+) -> Result<()> {
+    info!("Setting default app for type {} to {}", type_name, app_name);
+
+    // Handle special routing for web types
+    if type_name == "com.apple.default-app.web-browser" || type_name == "public.html" {
+        debug!("Routing web browser type to HTTP scheme handler");
+        return set_default_app_for_url_scheme_cached("http", app_name, cache).await;
+    }
+
+    // Try to parse as a SuperType first
+    let uti = if let Ok(supertype) = type_name.parse::<SuperType>() {
+        supertype.uti_string().to_string()
+    } else {
+        type_name.to_string()
+    };
+
+    debug!("Type '{}' resolved to UTI: {}", type_name, uti);
+
+    // Resolve app name to bundle ID using cache
+    let bundle_id = workspace::resolve_to_bundle_id_cached(app_name, cache)?;
     debug!("Resolved app '{}' to bundle ID: {}", app_name, bundle_id);
 
     // Set the default app for the UTI
